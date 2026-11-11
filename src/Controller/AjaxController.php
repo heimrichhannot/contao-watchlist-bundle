@@ -26,12 +26,10 @@ use HeimrichHannot\WatchlistBundle\Watchlist\WatchlistContentFactory;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\Routing\Annotation\Route;
+use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
-/**
- * @Route(defaults={"_scope" = "frontend"})
- */
+#[Route(defaults: ['_scope' => 'frontend'])]
 class AjaxController extends AbstractController
 {
     const WATCHLIST_URI = '/_huh_watchlist';
@@ -50,12 +48,8 @@ class AjaxController extends AbstractController
         private readonly WatchlistContentFactory $watchlistContentFactory,
     ) {}
 
-    /**
-     * @return Response
-     *
-     * @Route("/_huh_watchlist/content")
-     */
-    public function watchlistContentAction(Request $request)
+    #[Route('/_huh_watchlist/content', name: 'huh_watchlist_content')]
+    public function watchlistContentAction(Request $request): Response
     {
         $this->framework->initialize();
 
