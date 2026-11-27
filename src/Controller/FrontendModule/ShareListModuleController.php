@@ -20,7 +20,6 @@ use Contao\CoreBundle\Twig\FragmentTemplate;
 use Contao\ModuleModel;
 use HeimrichHannot\WatchlistBundle\Item\WatchlistItem;
 use HeimrichHannot\WatchlistBundle\Item\WatchlistItemFactory;
-use HeimrichHannot\WatchlistBundle\Item\WatchlistItemType;
 use HeimrichHannot\WatchlistBundle\Model\WatchlistModel;
 use HeimrichHannot\WatchlistBundle\Util\WatchlistUtil;
 use HeimrichHannot\WatchlistBundle\Watchlist\WatchlistContentFactory;
@@ -81,12 +80,13 @@ class ShareListModuleController extends AbstractFrontendModuleController
         $template->set('items', $items);
 
         foreach ($items as $item) {
-            if (WatchlistItemType::FILE === $item->getType() && $item->fileExist()) {
+            // Files and entities with a file, as in the list itself; the download addresses the list by its uuid
+            if ($item->fileExist()) {
                 $template->hasDownloadableFiles = true;
                 $template->set('has_downloads', true);
 
                 $downloadAll = $this->router->generate('huh_watchlist_downlad_all', [
-                    'watchlist' => $watchlist->id,
+                    'watchlist' => $watchlist->uuid,
                 ]);
                 $template->watchlistDownloadAllUrl = $downloadAll;
                 $template->set('download_all', $downloadAll);

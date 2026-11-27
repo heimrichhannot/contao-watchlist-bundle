@@ -148,8 +148,13 @@ class WatchlistItem
             WatchlistItemType::FILE => $this->model->file,
             WatchlistItemType::ENTITY => $this->model->entityFile,
         };
-        $uuid = Uuid::fromString($uuid);
-        $this->file = $this->filesystem->get($uuid);
+
+        // An entity without a file (or a broken reference) has no file - not an exception
+        try {
+            $this->file = $uuid ? $this->filesystem->get(Uuid::fromString($uuid)) : null;
+        } catch (\InvalidArgumentException) {
+            $this->file = null;
+        }
     }
 
     private function getConfig(): ?WatchlistConfigModel

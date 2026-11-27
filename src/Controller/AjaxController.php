@@ -24,8 +24,10 @@ use HeimrichHannot\WatchlistBundle\Model\WatchlistModel;
 use HeimrichHannot\WatchlistBundle\Util\WatchlistUtil;
 use HeimrichHannot\WatchlistBundle\Watchlist\WatchlistContentFactory;
 use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
@@ -132,9 +134,10 @@ class AjaxController extends AbstractController
 
         $watchlist = null;
 
-        if ($request->query->has('watchlist')) {
-            $watchlistId = (int)$request->query->get('watchlist');
-            $watchlist = $this->utils->model()->findModelInstanceByPk(WatchlistModel::getTable(), $watchlistId);
+        // A shared list is addressed by its uuid, as on its share page - not by its numeric id, which anybody could
+        // count up to download other members' lists
+        if ($uuid = (string) $request->query->get('watchlist')) {
+            $watchlist = WatchlistModel::findByUuid($uuid);
         }
 
         if (!$watchlist && $request->query->has('wl_root_page')) {
@@ -145,19 +148,31 @@ class AjaxController extends AbstractController
         }
 
         if (null === $watchlist) {
-            return new Response('A watchlist couldn\'t be created or found.', 500);
+            return new Response('A watchlist couldn\'t be created or found.', 404);
         }
 
-        // create zip file
+        // Every item with a file: files and entities that carry one (a media library entry's image) - the same items
+        // that make the list offer this download. Before, entities were left out and the download was empty.
         $files = [];
 
         foreach ($this->watchlistUtil->getWatchlistItems($watchlist->id) as $item) {
             $wlItem = $this->watchlistItemFactory->build($item);
-            if (WatchlistItemType::FILE !== $wlItem->getType() || !$wlItem->fileExist()) {
+
+            if (!$wlItem->fileExist()) {
                 continue;
             }
 
-            $files[] = $this->projectDir . '/files/' . $wlItem->getFile()->getPath();
+            $path = $this->projectDir . '/files/' . $wlItem->getPath();
+
+            if (is_file($path)) {
+                $files[] = $path;
+            }
+        }
+
+        $files = array_values(array_unique($files));
+
+        if (!$files) {
+            return new Response('The watchlist contains no downloadable files.', 404);
         }
 
         $cacheDir = sys_get_temp_dir() . '/huh_watchlist';
@@ -168,32 +183,47 @@ class AjaxController extends AbstractController
             $fileSystem->mkdir($cacheDir);
         }
 
-        $hash = md5($watchlist->id . ' ' . implode(',', $files));
+        $hash = md5($watchlist->id . ' ' . implode(',', array_map(static fn (string $file): string => $file . ':' . filemtime($file), $files)));
         $fileName = 'watchlist_' . $hash . '.zip';
         $filePath = $cacheDir . \DIRECTORY_SEPARATOR . $fileName;
 
         if (!$fileSystem->exists($filePath)) {
-            // Create new Zip Archive.
+            // Built under a temporary name, so a broken or concurrent build never leaves a half archive in the cache
+            $tmpPath = $filePath . '.' . bin2hex(random_bytes(4)) . '.tmp';
             $zip = new \ZipArchive();
 
-            if (true !== $zip->open($filePath, \ZipArchive::CREATE)) {
-                throw new \RuntimeException(sprintf('Failed to create zip archive at "%s".', $filePath));
+            if (true !== $zip->open($tmpPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE)) {
+                throw new \RuntimeException(sprintf('Failed to create zip archive at "%s".', $tmpPath));
             }
 
+            $names = [];
+
             foreach ($files as $file) {
-                if (!$zip->addFile($file, basename($file))) {
+                // Same file name in two folders: number the second one instead of overwriting the first
+                $name = basename($file);
+
+                for ($i = 2; isset($names[$name]); ++$i) {
+                    $name = pathinfo($file, \PATHINFO_FILENAME) . '-' . $i . ('' !== ($ext = pathinfo($file, \PATHINFO_EXTENSION)) ? '.' . $ext : '');
+                }
+
+                $names[$name] = true;
+
+                if (!$zip->addFile($file, $name)) {
                     throw new \RuntimeException(sprintf('Failed to add file "%s" to the zip archive.', $file));
                 }
             }
 
-            $zip->close();
+            if (!$zip->close()) {
+                throw new \RuntimeException(sprintf('Failed to write the zip archive at "%s".', $tmpPath));
+            }
+
+            $fileSystem->rename($tmpPath, $filePath, true);
         }
 
-        // send to browser
-        $response = new Response(file_get_contents($filePath));
+        // Streamed from disk: a list of originals can be hundreds of megabytes
+        $response = new BinaryFileResponse($filePath);
         $response->headers->set('Content-Type', 'application/zip');
-        $response->headers->set('Content-Disposition', 'attachment;filename="watchlist.zip"');
-        $response->headers->set('Content-length', filesize($filePath));
+        $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, 'watchlist.zip');
 
         return $response;
     }
